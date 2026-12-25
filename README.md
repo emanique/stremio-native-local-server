@@ -1,4 +1,4 @@
-# stremio-server-local
+# stremio-native-local-server
 
 The streaming server shared by Stremio Native: it runs inside the Windows, Android phone and
 Android TV apps, and it is also the base of the

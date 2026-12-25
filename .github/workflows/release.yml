@@ -60,4 +60,4 @@ jobs:
           merge-multiple: true
       - run: |
           (cd dist && sha256sum libstream_server-*.so > SHA256SUMS && cat SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --title "stremio-server-local $GITHUB_REF_NAME" --generate-notes dist/*
+          gh release create "$GITHUB_REF_NAME" --title "stremio-native-local-server $GITHUB_REF_NAME" --generate-notes dist/*
