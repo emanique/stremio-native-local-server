@@ -1,0 +1,63 @@
+name: Android libraries
+
+# A tag like v1.0.0 builds the server for Android once and publishes it, for the phone and TV apps.
+# Run by hand: builds it without publishing. Nothing runs on an ordinary push.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        abi: [armeabi-v7a, arm64-v8a, x86, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/vcpkg
+            ~/.cargo/registry
+          key: android-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'vcpkg.json', 'vcpkg-overlays/**') }}
+          restore-keys: android-${{ matrix.abi }}-
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build nasm autoconf automake libtool pkg-config
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.13846066" > /dev/null
+          cargo install cargo-ndk --locked
+          git clone https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout 84bab45d415d22042bd0b9081aea57f362da3f35
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+      - name: Build
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.13846066" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          scripts/build-android.sh ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.abi }}
+          path: dist/libstream_server-${{ matrix.abi }}.so
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: android
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: android-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          (cd dist && sha256sum libstream_server-*.so > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --title "stremio-server-local $GITHUB_REF_NAME" --generate-notes dist/*
