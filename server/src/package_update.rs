@@ -133,10 +133,13 @@ async fn status(State(state): State<AppState>) -> impl IntoResponse {
         return Json(json!({ "supported": false, "current": crate::VERSION }));
     };
     let latest = latest_version().await;
+    // The new server may answer while the updater is still finishing.
+    let done = latest.as_deref().is_some_and(|l| !is_newer(l, crate::VERSION));
     let running = if state.config_dir.join("update-request").exists() {
         Some("requested".to_string())
     } else {
         std::fs::read_to_string(file).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+            .filter(|s| !(done && matches!(s.as_str(), "waiting" | "installing")))
     };
     Json(json!({
         "supported": true,
