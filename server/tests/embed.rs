@@ -154,3 +154,49 @@ fn an_updated_server_shows_its_own_version() -> anyhow::Result<()> {
     handle.join()?;
     Ok(())
 }
+
+/// The path of an updater beside the program must not be enough: an app never updates this way.
+#[test]
+fn an_app_is_not_updated_from_the_server() -> anyhow::Result<()> {
+    let updater = std::env::current_exe()?.with_file_name(if cfg!(windows) { "update.ps1" } else { "update.sh" });
+    std::fs::write(&updater, "")?;
+    let root = tempfile::tempdir()?;
+    let start = |package_updates| {
+        stream_server::start(stream_server::ServerConfig {
+            http_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+            config_dir: Some(root.path().join("config")),
+            cache_dir: Some(root.path().join("cache")),
+            package_updates,
+            ..stream_server::ServerConfig::embedded()
+        })
+    };
+    let client = reqwest::blocking::Client::new();
+    let request = root.path().join("config/update-request");
+    let turn_on = |base: &str| -> anyhow::Result<bool> {
+        client.post(format!("{base}/settings")).json(&serde_json::json!({ "autoUpdateEnabled": true })).send()?;
+        let settings: serde_json::Value = client.get(format!("{base}/settings")).send()?.json()?;
+        Ok(settings["values"]["autoUpdateEnabled"] == true)
+    };
+
+    assert!(!stream_server::ServerConfig::embedded().package_updates);
+    let app = start(false)?;
+    let base = format!("http://{}", app.http_addr());
+    let answer: serde_json::Value = client.get(format!("{base}/package-update")).send()?.json()?;
+    assert_eq!(answer["supported"], false);
+    assert_eq!(answer["current"], stream_server::VERSION);
+    assert_eq!(client.post(format!("{base}/package-update")).send()?.status(), 404);
+    assert!(!request.exists());
+    assert!(!turn_on(&base)?);
+    app.shutdown()?;
+    app.join()?;
+
+    let central = start(true)?;
+    let base = format!("http://{}", central.http_addr());
+    assert!(turn_on(&base)?);
+    assert_eq!(client.post(format!("{base}/package-update")).send()?.status(), 202);
+    assert!(request.exists());
+    central.shutdown()?;
+    central.join()?;
+    std::fs::remove_file(updater)?;
+    Ok(())
+}

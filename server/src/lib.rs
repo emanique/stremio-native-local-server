@@ -59,6 +59,7 @@ mod ffmpeg_setup;
 mod https;
 mod local_addon;
 mod myplaylist;
+mod package_update;
 mod routes;
 mod ssdp;
 mod state;
@@ -98,6 +99,9 @@ pub struct ServerConfig {
     /// Bytes the cache of a new installation may take, less on a disk without room for it (see
     /// `first_cache_size`). The person's own setting always wins.
     pub default_cache_size: f64,
+    /// Let an installation made by the central server's package update itself from Server Config.
+    /// An app is updated with its own releases, so inside one this is off.
+    pub package_updates: bool,
 }
 
 impl Default for ServerConfig {
@@ -131,6 +135,7 @@ impl ServerConfig {
             auto_https: false,
             background_download_speed: 0.0,
             default_cache_size: 8.0 * GIB,
+            package_updates: false,
         }
     }
 
@@ -158,6 +163,7 @@ impl ServerConfig {
             auto_https: https::asked_on_start(),
             background_download_speed: 1_048_576.0,
             default_cache_size: 50.0 * GIB,
+            package_updates: true,
         }
     }
 }
@@ -550,6 +556,7 @@ async fn run_inner(
     state.base_url = base_url.clone();
     state.http_addr = public_http_addr;
     state.update_install_exit_enabled = cfg.enable_update_exit;
+    state.package_updates = cfg.package_updates;
 
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
@@ -907,6 +914,7 @@ pub fn build_router(state: AppState) -> Router {
         .nest("/central-subtitles", central_subs::addon_router())
         .nest("/central-live", central_subs::live_router())
         .merge(cache_admin::dashboard_router())
+        .merge(package_update::router())
         .nest("/proxy", routes::proxy::router())
         .nest("/ftp", routes::ftp::router())
         .route("/samples/{filename}", get(routes::system::get_samples))

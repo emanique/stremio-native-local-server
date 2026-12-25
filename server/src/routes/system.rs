@@ -670,9 +670,8 @@ pub async fn update_settings(state: &AppState, payload: &Value) -> anyhow::Resul
         if let Some(v) = obj.get("autoUpdateEnabled")
             && let Some(enabled) = v.as_bool()
         {
-            // Local build: automatic updates stay off whatever is asked.
-            let _ = enabled;
-            settings.auto_update_enabled = false;
+            // Only an installation from a package can update itself.
+            settings.auto_update_enabled = enabled && crate::package_update::is_packaged(state);
         }
         if let Some(v) = obj.get("updateChannel").and_then(|v| v.as_str()) {
             settings.update_channel = if v.eq_ignore_ascii_case("prerelease") {

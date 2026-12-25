@@ -33,6 +33,8 @@ program:
 
 - it listens on the whole network, and on port 12470 for HTTPS;
 - `--auto-https` (or `STREMIO_AUTO_HTTPS=1`) fetches and renews the certificate by itself;
+- when its package left an updater beside the program, Server Config can update it, by hand or
+  automatically (`/package-update`);
 - `--data-dir FOLDER` keeps settings and cache together in one folder;
 - new installations go on downloading at 1 MB/s what was left halfway, and keep up to 50 GB of
   cache.

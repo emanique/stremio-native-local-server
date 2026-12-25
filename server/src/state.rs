@@ -19,6 +19,8 @@ pub struct AppState {
     pub base_url: String,
     pub http_addr: SocketAddr,
     pub update_install_exit_enabled: bool,
+    /// See `ServerConfig::package_updates`.
+    pub package_updates: bool,
     pub updater: Arc<crate::updater::UpdateManager>,
     pub local_index: LocalIndex,
     pub archive_cache: Arc<dashmap::DashMap<String, crate::archives::ArchiveSession>>,
@@ -98,6 +100,7 @@ impl AppState {
             base_url: "http://127.0.0.1:11470".to_string(),
             http_addr: SocketAddr::from(([127, 0, 0, 1], 11470)),
             update_install_exit_enabled: true,
+            package_updates: false,
             updater,
             local_index: LocalIndex::new(),
             archive_cache: Arc::new(dashmap::DashMap::new()),

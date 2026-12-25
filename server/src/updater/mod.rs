@@ -16,7 +16,7 @@ use self::{
     version::{UpdateChannel, normalize_current_version},
 };
 use crate::{routes::system::ServerSettings, state::AppState};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{Mutex, RwLock};
 
 #[derive(Clone)]
@@ -227,20 +227,11 @@ impl UpdateManager {
         self: Arc<Self>,
         app_state: AppState,
     ) -> tokio::task::JoinHandle<()> {
-        crate::diagnostics::logging::spawn_logged("update-checker", async move {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            loop {
-                let settings = app_state.settings.read().await.clone();
-                if settings.auto_update_enabled
-                    && let Err(err) = self.check_for_updates(&settings, false).await
-                {
-                    tracing::warn!(error = %err, "background update check failed");
-                }
-
-                let interval = settings.update_check_interval_hours.max(1);
-                tokio::time::sleep(Duration::from_secs(interval.saturating_mul(3600))).await;
-            }
-        })
+        // Automatic updates of an installed server come from its own releases, never from here.
+        crate::diagnostics::logging::spawn_logged(
+            "update-checker",
+            crate::package_update::run_automatic(app_state),
+        )
     }
 
     async fn set_state(&self, state: UpdateOperationState, error: Option<String>) {
