@@ -15,6 +15,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub const DEFAULT_HTTP_PORT: u16 = 11470;
 pub const DEFAULT_HTTPS_PORT: u16 = 12470;
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub static GLOBAL_STATE: once_cell::sync::Lazy<std::sync::RwLock<Option<AppState>>> =
@@ -88,6 +89,8 @@ pub struct ServerConfig {
     /// Bytes per second at which a new installation goes on downloading what was left halfway;
     /// 0 stops on leaving. The person's own setting always wins.
     pub background_download_speed: f64,
+    /// Bytes the cache of a new installation may take. The person's own setting always wins.
+    pub default_cache_size: f64,
 }
 
 impl Default for ServerConfig {
@@ -120,6 +123,7 @@ impl ServerConfig {
             graceful_shutdown_timeout: Duration::from_secs(3),
             auto_https: false,
             background_download_speed: 0.0,
+            default_cache_size: 2.0 * GIB,
         }
     }
 
@@ -146,6 +150,7 @@ impl ServerConfig {
             graceful_shutdown_timeout: Duration::from_secs(3),
             auto_https: https::asked_on_start(),
             background_download_speed: 1_048_576.0,
+            default_cache_size: 10.0 * GIB,
         }
     }
 }
@@ -395,10 +400,18 @@ async fn run_inner(
         });
     }
 
+    // An older version may have left a cache without saved settings. It was filled under the former
+    // default (10 GB), and a smaller one would delete films from it.
+    let settings_path = config_dir.join("settings.json");
+    let first_start = !settings_path.exists();
+    let has_cache = std::fs::read_dir(cache_dir.join("torrent-cache"))
+        .is_ok_and(|mut entries| entries.next().is_some());
+    let former = routes::system::ServerSettings::default();
     let default_settings = routes::system::ServerSettings {
+        cache_size: if first_start && has_cache { former.cache_size } else { cfg.default_cache_size },
         cache_root: cache_dir.to_string_lossy().to_string(),
         bt_download_speed_soft_limit: cfg.background_download_speed,
-        ..routes::system::ServerSettings::default()
+        ..former
     };
 
     let mut settings = AppState::load_settings(&config_dir, &default_settings);
@@ -407,7 +420,10 @@ async fn run_inner(
     }
     let auto_https_ip = settings.remote_https.clone().filter(|_| cfg.auto_https);
     let settings_arc = Arc::new(tokio::sync::RwLock::new(settings.clone()));
-    let settings_path = config_dir.join("settings.json");
+    if first_start {
+        // Kept from now on, so that a later default never changes this installation.
+        tokio::fs::write(&settings_path, serde_json::to_string_pretty(&settings)?).await?;
+    }
     let tracker_storage = Arc::new(state::TrackerStorageBridge::new(
         settings_arc.clone(),
         settings_path.clone(),

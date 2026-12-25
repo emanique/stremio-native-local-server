@@ -38,7 +38,49 @@ fn starts_and_stops_embedded_server() -> anyhow::Result<()> {
 fn only_the_central_server_has_an_https_port() {
     let app = stream_server::ServerConfig::embedded();
     assert_eq!((app.https_addr, app.auto_https), (None, false));
+    assert_eq!(app.default_cache_size, 2_147_483_648.0);
     let central = stream_server::ServerConfig::binary_default();
     assert_eq!(central.https_addr.unwrap().port(), stream_server::DEFAULT_HTTPS_PORT);
+    assert_eq!(central.default_cache_size, 10_737_418_240.0);
     assert!(!central.auto_https, "only with --auto-https");
+}
+
+/// The cache size a server starts with, on top of what is already in its folders.
+fn cache_size_at_start(root: &std::path::Path) -> anyhow::Result<f64> {
+    let handle = stream_server::start(stream_server::ServerConfig {
+        http_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        config_dir: Some(root.join("config")),
+        cache_dir: Some(root.join("cache")),
+        ..stream_server::ServerConfig::embedded()
+    })?;
+    let settings: serde_json::Value =
+        reqwest::blocking::get(format!("http://{}/settings", handle.http_addr()))?.json()?;
+    handle.shutdown()?;
+    handle.join()?;
+    Ok(settings["values"]["cacheSize"].as_f64().unwrap())
+}
+
+#[test]
+fn the_smaller_cache_is_only_for_new_installations() -> anyhow::Result<()> {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let film = |root: &std::path::Path| -> anyhow::Result<()> {
+        std::fs::create_dir_all(root.join("cache/torrent-cache/film"))?;
+        Ok(std::fs::write(root.join("cache/torrent-cache/film/film.mkv"), b"film")?)
+    };
+
+    let new = tempfile::tempdir()?;
+    assert_eq!(cache_size_at_start(new.path())?, 2.0 * GIB);
+    film(new.path())?;
+    assert_eq!(cache_size_at_start(new.path())?, 2.0 * GIB, "the same after a restart");
+
+    let old = tempfile::tempdir()?;
+    film(old.path())?;
+    assert_eq!(cache_size_at_start(old.path())?, 10.0 * GIB, "used before, never saved");
+
+    let path = new.path().join("config/settings.json");
+    let mut saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    saved["cacheSize"] = (50.0 * GIB).into();
+    std::fs::write(&path, saved.to_string())?;
+    assert_eq!(cache_size_at_start(new.path())?, 50.0 * GIB, "chosen by the person");
+    Ok(())
 }
