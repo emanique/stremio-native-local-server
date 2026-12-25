@@ -59,6 +59,7 @@ mod ffmpeg_setup;
 mod https;
 mod local_addon;
 mod myplaylist;
+mod resume;
 mod package_update;
 mod routes;
 mod ssdp;

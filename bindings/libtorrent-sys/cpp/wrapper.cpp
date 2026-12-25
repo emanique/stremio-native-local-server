@@ -1200,12 +1200,28 @@ rust::Vec<uint8_t> handle_get_metadata(TorrentHandle const &handle) {
   if (!handle.handle.torrent_file())
     return result;
 
-  auto const params =
-      handle.handle.get_resume_data(lt::torrent_handle::save_info_dict);
-  auto const buf = lt::write_torrent_file_buf(
-      params, lt::write_flags::allow_missing_piece_layer);
-  for (char c : buf)
-    result.push_back(static_cast<uint8_t>(c));
+  // An exception that leaves this function ends the whole server.
+  try {
+    auto params =
+        handle.handle.get_resume_data(lt::torrent_handle::save_info_dict);
+    std::vector<char> buf;
+    try {
+      buf = lt::write_torrent_file_buf(
+          params, lt::write_flags::allow_missing_piece_layer);
+    } catch (std::exception const &) {
+      // A hybrid torrent opened from a magnet has the hashes of its v2 pieces
+      // only in part ("a piece layer is invalid"): written without them.
+      params.merkle_trees.clear();
+      params.merkle_tree_mask.clear();
+      params.verified_leaf_hashes.clear();
+      buf = lt::write_torrent_file_buf(
+          params, lt::write_flags::allow_missing_piece_layer);
+    }
+    for (char c : buf)
+      result.push_back(static_cast<uint8_t>(c));
+  } catch (std::exception const &) {
+    result.clear();
+  }
   return result;
 }
 

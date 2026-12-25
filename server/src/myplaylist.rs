@@ -32,6 +32,7 @@ pub fn get_router() -> Router<AppState> {
         .route("/catalog/{type}/{id}", get(handle_catalog))
         .route("/catalog/{type}/{id}/{extra}", get(handle_catalog_extra))
         .route("/stream/{type}/{id}", get(handle_stream))
+        .route("/resume/{type}/{id}", get(crate::resume::handle_resume))
         .route("/subtitles/{type}/{id}", get(handle_subtitles))
         .route("/subtitles/{type}/{id}/{extra}", get(handle_subtitles_extra))
         .route("/subfile/{hash}/{key}/{file}", get(handle_subfile))
@@ -67,6 +68,8 @@ struct CachedFile {
     info_hash: String,
     file_idx: usize,
     file_name: String,
+    length: u64,
+    /// "movie", "series", or "other" when the name does not say.
     type_: String,
     name: String,
     year: Option<i32>,
@@ -106,6 +109,7 @@ fn scan_cache(root: &FsPath) -> Vec<CachedFile> {
                 info_hash: torrent.info_hash.to_lowercase(),
                 file_idx: idx,
                 file_name: file.path.clone(),
+                length: file._length,
                 type_: meta.type_.clone(),
                 name,
                 year: meta.year,
@@ -129,6 +133,10 @@ pub(crate) fn episodes(root: &FsPath) -> HashMap<String, std::collections::BTree
 }
 
 fn lookup_key(f: &CachedFile) -> String {
+    // Names such as "movie.mkv" repeat between torrents, so each file is identified by itself.
+    if f.type_ == "other" {
+        return format!("file|{}|{}", f.info_hash, f.file_idx);
+    }
     format!(
         "{}|{}|{}",
         f.type_,
@@ -148,6 +156,45 @@ fn save_ids(config_dir: &FsPath, ids: &HashMap<String, Match>) {
     if let Ok(bytes) = serde_json::to_vec_pretty(ids) {
         let _ = std::fs::write(config_dir.join(IDS_FILE), bytes);
     }
+}
+
+/// Words of a file name that come after the title.
+const AFTER_TITLE: &[&str] = &[
+    "2160p", "1440p", "2160", "1080", "720", "480", "4k", "uhd", "hd", "fhd", "br", "bd", "bdrip", "bluray", "remux",
+    "web", "webdl", "webrip", "dl", "hdts", "ts", "hdcam", "cam", "dvd", "dvdscr", "hdr", "x264", "x265", "h264", "h265",
+    "hevc", "avc", "dual", "dublado", "legendado", "leg", "dub", "pt", "ptbr", "multi", "nf", "amzn", "dsnp",
+];
+
+/// A shorter file is an extra, an episode or a sample.
+const FILM_SIZE: u64 = 500_000_000;
+
+/// Title in the name of a file that has neither year nor a known quality ("Avengers Doomsday BR 1080.mkv").
+fn title_in(file_name: &str) -> String {
+    let name = file_name.rsplit('/').next().unwrap_or_default();
+    let name = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let words = name.split(|c: char| c.is_whitespace() || "._-()[]".contains(c)).filter(|w| !w.is_empty());
+    let title = words.enumerate().take_while(|(n, w)| *n == 0 || !AFTER_TITLE.contains(&w.to_lowercase().as_str()));
+    title.map(|(_, w)| w).collect::<Vec<_>>().join(" ")
+}
+
+/// The only film with exactly this title. The name says too little to accept anything else.
+fn same_title<'a>(metas: &'a [Value], title: &str) -> Option<&'a Value> {
+    let plain = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let mut same = metas.iter().filter(|m| m["name"].as_str().is_some_and(|n| plain(n) == plain(title)));
+    same.next().filter(|_| same.next().is_none())
+}
+
+/// None when Cinemeta did not answer: asked again next time.
+async fn search_title(f: &CachedFile) -> Option<Match> {
+    let title = title_in(&f.file_name);
+    if f.length < FILM_SIZE || title.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return Some(Match::default());
+    }
+    let url = format!("{CINEMETA}/catalog/movie/top/search={}.json", urlencoding::encode(&title));
+    let body = reqwest::get(&url).await.ok()?.json::<Value>().await.ok()?;
+    let found = same_title(body["metas"].as_array()?, &title).map(match_of).unwrap_or_default();
+    tracing::info!(file = %f.file_name, title, name = ?found.name, "myplaylist: film searched by its title only");
+    Some(found)
 }
 
 async fn cinemeta_search(f: &CachedFile) -> Match {
@@ -245,7 +292,8 @@ fn opened_in_cache(root: &FsPath, opened: &OpenedVideo) -> Vec<(String, usize)> 
 async fn learn_id(state: &AppState, type_: &str, imdb: &str, (hash, idx): &(String, usize)) {
     let root = cache_root(state).await;
     let files = tokio::task::spawn_blocking(move || scan_cache(&root)).await.unwrap_or_default();
-    let Some(file) = files.into_iter().find(|f| f.info_hash == *hash && f.file_idx == *idx && f.type_ == type_) else {
+    let is_type = |f: &CachedFile| f.type_ == type_ || (f.type_ == "other" && type_ == "movie");
+    let Some(file) = files.into_iter().find(|f| f.info_hash == *hash && f.file_idx == *idx && is_type(f)) else {
         return;
     };
     let key = lookup_key(&file);
@@ -279,6 +327,7 @@ pub(crate) async fn files_playing(state: &AppState, type_: &str, id: &str, opene
             let files = tokio::task::spawn_blocking(move || opened_in_cache(&root, &opened)).await.unwrap_or_default();
             if let Some(first) = files.first() {
                 learn_id(state, type_, id.split(':').next().unwrap_or_default(), first).await;
+                crate::resume::opened(state, type_, id, first).await;
                 return files.into_iter().map(|(hash, idx)| (hash, idx, true)).collect();
             }
         }
@@ -313,7 +362,12 @@ async fn identified(state: &AppState) -> Vec<(CachedFile, Match)> {
     for f in &files {
         let key = lookup_key(f);
         if !ids.contains_key(&key) && !searched.contains_key(&key) {
-            let m = cinemeta_search(f).await;
+            let m = if f.type_ == "other" {
+                let Some(m) = search_title(f).await else { continue };
+                m
+            } else {
+                cinemeta_search(f).await
+            };
             // Remember misses too, but only when Cinemeta actually answered with nothing.
             searched.insert(key, m);
         }
@@ -329,9 +383,13 @@ async fn identified(state: &AppState) -> Vec<(CachedFile, Match)> {
     }
     files
         .into_iter()
-        .filter_map(|f| {
+        .filter_map(|mut f| {
             let m = ids.get(&lookup_key(&f)).cloned()?;
             m.id.as_ref()?;
+            // Only films are identified from a name that does not say what the file is.
+            if f.type_ == "other" {
+                f.type_ = "movie".to_string();
+            }
             Some((f, m))
         })
         .collect()
@@ -703,6 +761,18 @@ mod tests {
         assert_eq!(id("movie", Some(2022)).as_deref(), Some("tt1"));
         assert_eq!(id("movie", None).as_deref(), Some("tt1"));
         assert_eq!(id("series", Some(2028)).as_deref(), Some("tt1"));
+    }
+
+    #[test]
+    fn a_film_whose_name_says_only_the_title() {
+        assert_eq!(title_in("Avengers Doomsday BR 1080.mkv"), "Avengers Doomsday");
+        assert_eq!(title_in("Cam.mkv"), "Cam");
+        let metas = [json!({ "id": "tt1", "name": "Avengers: Doomsday" }), json!({ "id": "tt2", "name": "Doomsday Avengers" })];
+        let id = |title| same_title(&metas, title).map(|m| m["id"].as_str().unwrap());
+        assert_eq!(id("avengers doomsday"), Some("tt1"));
+        assert_eq!(id("Avengers"), None);
+        let twice = [json!({ "id": "tt1", "name": "Dune" }), json!({ "id": "tt2", "name": "Dune" })];
+        assert!(same_title(&twice, "Dune").is_none());
     }
 
     #[test]

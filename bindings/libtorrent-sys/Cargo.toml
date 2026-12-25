@@ -1,6 +1,6 @@
 [package]
 name = "libtorrent-sys"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "FFI bindings to libtorrent-rasterbar via cxx"
 license = "MIT"
