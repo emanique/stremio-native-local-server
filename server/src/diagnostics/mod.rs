@@ -502,7 +502,7 @@ pub(crate) fn build_diagnostics_zip(state: &AppState) -> anyhow::Result<Vec<u8>>
     }
 
     let manifest = json!({
-        "serverVersion": env!("CARGO_PKG_VERSION"),
+        "serverVersion": crate::VERSION,
         "gitSha": option_env!("GIT_SHA").unwrap_or("unknown"),
         "processId": std::process::id(),
         "logDir": state.log_dir.display().to_string(),

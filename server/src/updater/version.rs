@@ -11,7 +11,7 @@ pub enum UpdateChannel {
 }
 
 pub fn current_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0))
+    Version::parse(crate::VERSION).unwrap_or_else(|_| Version::new(0, 0, 0))
 }
 
 /// Parse a GitHub release tag into a [`semver::Version`].

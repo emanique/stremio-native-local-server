@@ -128,3 +128,29 @@ fn the_server_of_an_app_refuses_the_settings_of_a_central_server() -> anyhow::Re
     handle.join()?;
     Ok(())
 }
+
+#[test]
+fn an_updated_server_shows_its_own_version() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    cache_size_at_start(root.path())?;
+    let path = root.path().join("config/settings.json");
+    let mut saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    saved["serverVersion"] = "0.1.8".into();
+    std::fs::write(&path, saved.to_string())?;
+
+    let handle = stream_server::start(stream_server::ServerConfig {
+        http_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        config_dir: Some(root.path().join("config")),
+        cache_dir: Some(root.path().join("cache")),
+        ..stream_server::ServerConfig::embedded()
+    })?;
+    let settings: serde_json::Value =
+        reqwest::blocking::get(format!("http://{}/settings", handle.http_addr()))?.json()?;
+    assert_eq!(settings["values"]["serverVersion"], stream_server::VERSION);
+    let dashboard: serde_json::Value =
+        reqwest::blocking::get(format!("http://{}/dashboard.json", handle.http_addr()))?.json()?;
+    assert!(dashboard.to_string().contains(&format!("\"version\":\"{}\"", stream_server::VERSION)));
+    handle.shutdown()?;
+    handle.join()?;
+    Ok(())
+}

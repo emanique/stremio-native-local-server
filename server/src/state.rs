@@ -136,6 +136,9 @@ impl AppState {
             // User might have customized it in the file.
             // If it's the default value (empty or old default), maybe update it?
             // For now, let's respect the file, but if missing/empty, use our runtime defaults.
+            // These describe the program that is running, not the one that saved the file.
+            settings.server_version = defaults.server_version.clone();
+            settings.app_path = defaults.app_path.clone();
             if settings.cache_root.is_empty() {
                 settings.cache_root = defaults.cache_root.clone();
             }

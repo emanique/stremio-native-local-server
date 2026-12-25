@@ -15,6 +15,12 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 pub const DEFAULT_HTTP_PORT: u16 = 11470;
 pub const DEFAULT_HTTPS_PORT: u16 = 12470;
+/// The version shown to people. The central server is built with `STREMIO_SERVER_VERSION`, so that it
+/// shows the version of its own package; everywhere else it is the version of this repository.
+pub const VERSION: &str = match option_env!("STREMIO_SERVER_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

@@ -62,6 +62,9 @@ Android: `scripts/build-android.sh arm64-v8a` (or `armeabi-v7a`, `x86`, `x86_64`
 
 ## Releases
 
+The version in `server/Cargo.toml` is the one shown in the apps, and has to be the same as the tag. The
+central server sets `STREMIO_SERVER_VERSION` when it builds, to show the version of its own package.
+
 A tag `vX.Y.Z` builds the four Android libraries once and publishes them with `SHA256SUMS`. Nothing
 is built on an ordinary push: the tests are run before, with the commands above.
 

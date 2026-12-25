@@ -250,7 +250,7 @@ pub fn log_startup_context(
     let args = std::env::args().collect::<Vec<_>>();
 
     tracing::info!(
-        server.version = env!("CARGO_PKG_VERSION"),
+        server.version = crate::VERSION,
         git_sha = option_env!("GIT_SHA").unwrap_or("unknown"),
         process.id = std::process::id(),
         executable = %exe_path,

@@ -205,7 +205,7 @@ pub fn create_system_tray(event_loop: &EventLoop<UserEvent>) -> anyhow::Result<T
 
     // --- Footer ---
     let quit_item = MenuItem::new("Quit", true, None);
-    let version_label = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let version_label = format!("v{}", crate::VERSION);
     let version_item = MenuItem::new(version_label.as_str(), false, None);
 
     // Build menu layout with Riot Vanguard-style grouping

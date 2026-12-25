@@ -572,7 +572,7 @@ async fn handle_dashboard(State(state): State<AppState>) -> Json<Value> {
     let subs_total: u64 = items.iter().map(|i| i["subtitles"].as_u64().unwrap_or(0)).sum();
     Json(json!({
         "server": {
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": crate::VERSION,
             // Both read by the apps when they look for servers on the network.
             "name": sysinfo::System::host_name(),
             "httpsDomain": https_domain(&state.config_dir),

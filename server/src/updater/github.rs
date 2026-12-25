@@ -106,7 +106,7 @@ pub fn make_client() -> Result<reqwest::Client, UpdateError> {
     reqwest::Client::builder()
         .user_agent(format!(
             "stream-server-updater/{}",
-            env!("CARGO_PKG_VERSION")
+            crate::VERSION
         ))
         .build()
         .map_err(UpdateError::from)

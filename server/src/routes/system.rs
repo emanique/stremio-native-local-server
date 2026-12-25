@@ -407,7 +407,7 @@ impl Default for ServerSettings {
             app_path: std::env::current_exe()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| "/usr/bin/stremio-server".to_string()),
-            server_version: env!("CARGO_PKG_VERSION").to_string(),
+            server_version: crate::VERSION.to_string(),
             cache_root,
             cache_size: 10.0 * 1024.0 * 1024.0 * 1024.0, // 10GB
             proxy_streams_enabled: false,
@@ -998,7 +998,7 @@ mod tests {
     #[test]
     fn server_version_default_uses_crate_version() {
         let settings = ServerSettings::default();
-        assert_eq!(settings.server_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(settings.server_version, crate::VERSION);
     }
 }
 

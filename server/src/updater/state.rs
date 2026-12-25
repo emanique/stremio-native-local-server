@@ -33,7 +33,7 @@ impl UpdateStatus {
     pub fn new(channel: UpdateChannel) -> Self {
         Self {
             state: UpdateOperationState::Idle,
-            current_version: env!("CARGO_PKG_VERSION").to_string(),
+            current_version: crate::VERSION.to_string(),
             latest_version: None,
             channel,
             release_url: None,
