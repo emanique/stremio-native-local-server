@@ -1,7 +1,8 @@
 use crate::state::AppState;
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
@@ -237,25 +238,11 @@ async fn clean_cache(state: &Arc<AppState>) -> anyhow::Result<()> {
             total_size, limit
         );
 
-        // Sort by modification time (oldest first)
-        files.sort_by_key(|a| a.2);
 
         let mut deleted_count = 0;
         let mut freed_space = 0;
 
-        for (path, size, _) in files {
-            if total_size <= limit {
-                break;
-            }
-
-            if size > limit {
-                info!(
-                    "cache soft limit exceeded by single retained file: {:?} size={} limit={}",
-                    path, size, limit
-                );
-                continue;
-            }
-
+        for (path, size) in to_evict(files, total_size, limit) {
             debug!("Deleting old file (size limit): {:?}", path);
             if let Err(e) = tokio::fs::remove_file(&path).await {
                 error!("Failed to delete file {:?}: {}", path, e);
@@ -281,6 +268,28 @@ async fn clean_cache(state: &Arc<AppState>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What to delete, oldest first, for the cache to fit in the limit. The newest file stays even when
+/// it is larger than the whole limit, so that the last film can be resumed.
+fn to_evict(
+    mut files: Vec<(PathBuf, u64, SystemTime)>,
+    mut total_size: u64,
+    limit: u64,
+) -> Vec<(PathBuf, u64)> {
+    files.sort_by_key(|file| file.2);
+    if files.last().is_some_and(|newest| newest.1 > limit) {
+        files.pop();
+    }
+    let mut evicted = Vec::new();
+    for (path, size, _) in files {
+        if total_size <= limit {
+            break;
+        }
+        total_size = total_size.saturating_sub(size);
+        evicted.push((path, size));
+    }
+    evicted
+}
+
 async fn remove_empty_parents(mut dir: &std::path::Path, root: &std::path::Path) {
     while dir != root && !enginefs::torrent_root::is_torrent_folder(root, dir) {
         if tokio::fs::remove_dir(dir).await.is_err() {
@@ -290,5 +299,31 @@ async fn remove_empty_parents(mut dir: &std::path::Path, root: &std::path::Path)
             break;
         };
         dir = parent;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn evicted(sizes: &[u64], limit: u64) -> Vec<String> {
+        let files: Vec<_> = sizes
+            .iter()
+            .enumerate()
+            .map(|(age, size)| (PathBuf::from(age.to_string()), *size, SystemTime::UNIX_EPOCH + Duration::from_secs(age as u64)))
+            .collect();
+        to_evict(files, sizes.iter().sum(), limit)
+            .into_iter()
+            .map(|(path, _)| path.display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn only_the_last_film_may_be_larger_than_the_limit() {
+        assert_eq!(evicted(&[5, 8, 7], 2), ["0", "1"]);
+        assert_eq!(evicted(&[5, 1], 2), ["0"]);
+        assert_eq!(evicted(&[1, 1, 1], 2), ["0"]);
+        assert!(evicted(&[7], 2).is_empty());
+        assert!(evicted(&[1, 1], 2).is_empty());
     }
 }
