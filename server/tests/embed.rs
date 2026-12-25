@@ -84,3 +84,47 @@ fn the_smaller_cache_is_only_for_new_installations() -> anyhow::Result<()> {
     assert_eq!(cache_size_at_start(new.path())?, 50.0 * GIB, "chosen by the person");
     Ok(())
 }
+
+/// An app that goes from a central server to its own must not bring the central's settings along,
+/// whichever way it sends them: a smaller limit would delete the films kept on the device.
+#[test]
+fn the_server_of_an_app_refuses_the_settings_of_a_central_server() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let handle = stream_server::start(stream_server::ServerConfig {
+        http_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        config_dir: Some(root.path().join("config")),
+        cache_dir: Some(root.path().join("cache")),
+        ..stream_server::ServerConfig::embedded()
+    })?;
+    let url = format!("http://{}/settings", handle.http_addr());
+    let client = reqwest::blocking::Client::new();
+    let read = || -> anyhow::Result<serde_json::Value> { Ok(client.get(&url).send()?.json::<serde_json::Value>()?["values"].clone()) };
+    let post = |body: &serde_json::Value| -> anyhow::Result<bool> {
+        let answer: serde_json::Value = client.post(&url).json(body).send()?.json()?;
+        Ok(answer["success"] == true)
+    };
+    let own = read()?;
+
+    let mut central = own.clone();
+    central["cacheSize"] = 1.into();
+    central["btMaxConnections"] = 7.into();
+    central["btDownloadSpeedSoftLimit"] = 1_048_576.into();
+    central["cacheRoot"] = "/var/lib/stremio-central-server/cache/stremio-server".into();
+    assert!(!post(&central)?, "with the central's folder");
+    central["cacheRoot"] = serde_json::Value::Null;
+    assert!(!post(&central)?, "with an empty folder");
+    central.as_object_mut().unwrap().remove("cacheRoot");
+    assert!(!post(&central)?, "without the folder");
+    assert_eq!(read()?, own, "nothing changed");
+
+    assert!(post(&serde_json::json!({ "cacheSize": 5_368_709_120_u64 }))?, "one setting, by the person");
+    let mut same = read()?;
+    same["btMaxConnections"] = 60.into();
+    assert!(post(&same)?, "its own settings, by the person");
+    let now = read()?;
+    assert_eq!((now["cacheSize"].as_f64(), now["btMaxConnections"].as_u64()), (Some(5_368_709_120.0), Some(60)));
+
+    handle.shutdown()?;
+    handle.join()?;
+    Ok(())
+}

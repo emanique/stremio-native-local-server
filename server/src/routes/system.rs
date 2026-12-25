@@ -466,8 +466,13 @@ pub async fn get_settings(State(state): State<AppState>) -> impl IntoResponse {
     }))
 }
 
+/// A change of single settings names no folder. A whole copy of a server's settings has to name this
+/// one's, so a copy that lost the folder on the way is refused too.
 fn is_for_this_server(payload: &Value, cache_root: &str) -> bool {
-    payload["cacheRoot"].as_str().is_none_or(|root| root == cache_root)
+    match payload.get("cacheRoot") {
+        Some(root) => root.as_str() == Some(cache_root),
+        None => payload.get("appPath").is_none() && payload.get("serverVersion").is_none(),
+    }
 }
 
 pub async fn update_settings(state: &AppState, payload: &Value) -> anyhow::Result<()> {
@@ -1005,5 +1010,7 @@ mod other_server_tests {
         assert!(ok(serde_json::json!({ "cacheSize": 1 })));
         assert!(ok(serde_json::json!({ "cacheSize": 1, "cacheRoot": "/srv/cache" })));
         assert!(!ok(serde_json::json!({ "cacheSize": 1, "cacheRoot": "/data/user/0/app/cache" })));
+        assert!(!ok(serde_json::json!({ "cacheSize": 1, "cacheRoot": null })));
+        assert!(!ok(serde_json::json!({ "cacheSize": 1, "appPath": "/opt/server" })));
     }
 }
