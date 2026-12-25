@@ -26,7 +26,7 @@ Published commits and tags are never rewritten, because the projects are pinned 
 
 The apps start it with `ServerConfig::embedded()`: it answers only on this device
 (`127.0.0.1:11470`), has no HTTPS port, asks for no certificate, stops downloading when a film
-is left, and a new installation keeps up to 2 GB of cache. Whatever goes further has to be turned on by the app, when the person chooses it.
+is left, and a new installation keeps up to 8 GB of cache. Whatever goes further has to be turned on by the app, when the person chooses it.
 
 What only the central server does is in `ServerConfig::binary_default()`, used by the `server`
 program:
@@ -34,8 +34,11 @@ program:
 - it listens on the whole network, and on port 12470 for HTTPS;
 - `--auto-https` (or `STREMIO_AUTO_HTTPS=1`) fetches and renews the certificate by itself;
 - `--data-dir FOLDER` keeps settings and cache together in one folder;
-- new installations go on downloading at 1 MB/s what was left halfway, and keep up to 10 GB of
+- new installations go on downloading at 1 MB/s what was left halfway, and keep up to 50 GB of
   cache.
+
+The cache size of a new installation is never more than half of the free disk, and a saved one never
+changes.
 
 Its installers, web player and subtitle scripts are in the central server's repository.
 

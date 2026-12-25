@@ -89,7 +89,8 @@ pub struct ServerConfig {
     /// Bytes per second at which a new installation goes on downloading what was left halfway;
     /// 0 stops on leaving. The person's own setting always wins.
     pub background_download_speed: f64,
-    /// Bytes the cache of a new installation may take. The person's own setting always wins.
+    /// Bytes the cache of a new installation may take, less on a disk without room for it (see
+    /// `first_cache_size`). The person's own setting always wins.
     pub default_cache_size: f64,
 }
 
@@ -123,7 +124,7 @@ impl ServerConfig {
             graceful_shutdown_timeout: Duration::from_secs(3),
             auto_https: false,
             background_download_speed: 0.0,
-            default_cache_size: 2.0 * GIB,
+            default_cache_size: 8.0 * GIB,
         }
     }
 
@@ -150,7 +151,7 @@ impl ServerConfig {
             graceful_shutdown_timeout: Duration::from_secs(3),
             auto_https: https::asked_on_start(),
             background_download_speed: 1_048_576.0,
-            default_cache_size: 10.0 * GIB,
+            default_cache_size: 50.0 * GIB,
         }
     }
 }
@@ -160,6 +161,36 @@ impl ServerConfig {
 fn data_dir() -> Option<PathBuf> {
     let mut args = std::env::args_os().skip_while(|arg| arg != "--data-dir").skip(1);
     args.next().map(PathBuf::from)
+}
+
+/// The cache of a new installation takes at most half of the free disk, in whole gigabytes, so that
+/// it never fills a small one.
+fn first_cache_size(wanted: f64, free: Option<u64>) -> f64 {
+    match free {
+        Some(free) => wanted.min((free as f64 / 2.0 / GIB).floor().max(1.0) * GIB),
+        None => wanted,
+    }
+}
+
+/// Asked of the folder itself: the list of disks does not show an app's own folder on Android.
+#[cfg(unix)]
+fn free_space(dir: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `path` ends in a zero and `stat` is only read once the call has filled it.
+    let stat = unsafe {
+        if libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
+            return None;
+        }
+        stat.assume_init()
+    };
+    Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+#[cfg(not(unix))]
+fn free_space(dir: &std::path::Path) -> Option<u64> {
+    routes::stream::available_space_for_path(dir)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -407,8 +438,13 @@ async fn run_inner(
     let has_cache = std::fs::read_dir(cache_dir.join("torrent-cache"))
         .is_ok_and(|mut entries| entries.next().is_some());
     let former = routes::system::ServerSettings::default();
+    let cache_size = if first_start && has_cache {
+        former.cache_size
+    } else {
+        first_cache_size(cfg.default_cache_size, free_space(&cache_dir))
+    };
     let default_settings = routes::system::ServerSettings {
-        cache_size: if first_start && has_cache { former.cache_size } else { cfg.default_cache_size },
+        cache_size,
         cache_root: cache_dir.to_string_lossy().to_string(),
         bt_download_speed_soft_limit: cfg.background_download_speed,
         ..former
@@ -957,5 +993,21 @@ async fn root_redirect(
         Redirect::temporary(&format!(
             "https://web.stremio.com/#/?streamingServer={encoded_url}"
         ))
+    }
+}
+
+#[cfg(test)]
+mod first_cache_size_tests {
+    use super::{GIB, first_cache_size, free_space};
+
+    #[test]
+    fn a_new_cache_never_fills_a_small_disk() {
+        let size = |wanted: f64, free: f64| first_cache_size(wanted * GIB, Some((free * GIB) as u64)) / GIB;
+        assert_eq!(size(50.0, 500.0), 50.0);
+        assert_eq!(size(50.0, 60.0), 30.0);
+        assert_eq!(size(8.0, 11.0), 5.0);
+        assert_eq!(size(8.0, 0.5), 1.0);
+        assert_eq!(first_cache_size(8.0 * GIB, None), 8.0 * GIB);
+        assert!(free_space(&std::env::temp_dir()).unwrap() > 0);
     }
 }

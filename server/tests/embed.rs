@@ -38,10 +38,10 @@ fn starts_and_stops_embedded_server() -> anyhow::Result<()> {
 fn only_the_central_server_has_an_https_port() {
     let app = stream_server::ServerConfig::embedded();
     assert_eq!((app.https_addr, app.auto_https), (None, false));
-    assert_eq!(app.default_cache_size, 2_147_483_648.0);
+    assert_eq!(app.default_cache_size, 8_589_934_592.0);
     let central = stream_server::ServerConfig::binary_default();
     assert_eq!(central.https_addr.unwrap().port(), stream_server::DEFAULT_HTTPS_PORT);
-    assert_eq!(central.default_cache_size, 10_737_418_240.0);
+    assert_eq!(central.default_cache_size, 53_687_091_200.0);
     assert!(!central.auto_https, "only with --auto-https");
 }
 
@@ -69,9 +69,9 @@ fn the_smaller_cache_is_only_for_new_installations() -> anyhow::Result<()> {
     };
 
     let new = tempfile::tempdir()?;
-    assert_eq!(cache_size_at_start(new.path())?, 2.0 * GIB);
+    assert_eq!(cache_size_at_start(new.path())?, 8.0 * GIB);
     film(new.path())?;
-    assert_eq!(cache_size_at_start(new.path())?, 2.0 * GIB, "the same after a restart");
+    assert_eq!(cache_size_at_start(new.path())?, 8.0 * GIB, "the same after a restart");
 
     let old = tempfile::tempdir()?;
     film(old.path())?;

@@ -262,7 +262,7 @@ type DiskSpaceCache =
 static DISK_SPACE_CACHE: std::sync::OnceLock<DiskSpaceCache> = std::sync::OnceLock::new();
 const DISK_SPACE_CACHE_TTL: Duration = Duration::from_secs(3);
 
-fn available_space_for_path(path: &FsPath) -> Option<u64> {
+pub(crate) fn available_space_for_path(path: &FsPath) -> Option<u64> {
     let cache =
         DISK_SPACE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     if let Ok(map) = cache.lock()
